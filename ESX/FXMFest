@@ -1,0 +1,49 @@
+fx_version 'cerulean'
+game 'gta5'
+
+
+
+version '1.5.3.5.327'
+lua54 'yes'
+
+-- Scripts del servidor
+server_scripts {
+    'server.lua'
+}
+
+-- Scripts del cliente
+client_scripts {
+    'client.lua'
+}
+
+-- Archivos compartidos (si los necesitas)
+shared_scripts {
+    -- 'config.lua' -- Descomenta si separas la config
+}
+
+-- UI Files
+ui_page 'html/index.html'
+
+files {
+    'html/index.html',
+    'html/style.css',
+    'html/script.js'
+}
+
+-- Dependencias
+dependencies {
+    'es_extended' -- o 'qb-core' según tu framework
+}
+
+-- Exports del servidor
+server_exports {
+    'GetItemDurability',
+    'SetItemDurability',
+    'ReduceDurability'
+}
+
+-- Exports del cliente
+client_exports {
+    'HasItem',
+    'GetItemDurability'
+}

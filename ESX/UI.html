@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Durability Minigame</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: transparent;
+            overflow: hidden;
+        }
+
+        #minigame-container {
+            display: none;
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 500px;
+            background: rgba(0, 0, 0, 0.9);
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 10px 50px rgba(0, 0, 0, 0.8);
+            border: 2px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .minigame-header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        .minigame-icon {
+            font-size: 60px;
+            margin-bottom: 10px;
+            animation: bounce 0.5s ease-in-out infinite alternate;
+        }
+
+        @keyframes bounce {
+            from { transform: translateY(0px); }
+            to { transform: translateY(-10px); }
+        }
+
+        .minigame-title {
+            font-size: 24px;
+            font-weight: bold;
+            color: #fff;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+
+        .progress-container {
+            width: 100%;
+            height: 40px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 20px;
+            overflow: hidden;
+            margin: 20px 0;
+            position: relative;
+        }
+
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #2ecc71, #27ae60);
+            border-radius: 20px;
+            transition: width 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .progress-bar::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            bottom: 0;
+            right: 0;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3), transparent);
+            animation: shine 2s infinite;
+        }
+
+        @keyframes shine {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(100%); }
+        }
+
+        .progress-text {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-weight: bold;
+            font-size: 18px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+        }
+
+        .instructions {
+            text-align: center;
+            color: #ecf0f1;
+            font-size: 16px;
+            margin: 20px 0;
+            line-height: 1.6;
+        }
+
+        .key-hint {
+            display: inline-block;
+            background: rgba(52, 152, 219, 0.3);
+            border: 2px solid #3498db;
+            padding: 5px 15px;
+            border-radius: 8px;
+            color: #3498db;
+            font-weight: bold;
+            margin: 0 5px;
+        }
+
+        .cancel-hint {
+            background: rgba(231, 76, 60, 0.3);
+            border-color: #e74c3c;
+            color: #e74c3c;
+        }
+
+        .combo-display {
+            text-align: center;
+            margin: 15px 0;
+            display: none;
+        }
+
+        .combo-text {
+            font-size: 28px;
+            font-weight: bold;
+            color: #f39c12;
+            text-shadow: 0 0 10px rgba(243, 156, 18, 0.8);
+            animation: pulse 0.5s ease-in-out infinite alternate;
+        }
+
+        @keyframes pulse {
+            from { transform: scale(1); }
+            to { transform: scale(1.1); }
+        }
+
+        .stats-container {
+            display: flex;
+            justify-content: space-around;
+            margin-top: 20px;
+            padding-top: 20px;
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .stat-item {
+            text-align: center;
+        }
+
+        .stat-label {
+            color: #95a5a6;
+            font-size: 12px;
+            text-transform: uppercase;
+            margin-bottom: 5px;
+        }
+
+        .stat-value {
+            color: #fff;
+            font-size: 24px;
+            font-weight: bold;
+        }
+
+
+        @keyframes success-flash {
+            0%, 100% { background: rgba(46, 204, 113, 0.3); }
+            50% { background: rgba(46, 204, 113, 0.6); }
+        }
+
+        .success-animation {
+            animation: success-flash 0.3s ease-in-out;
+        }
+
+  
+        .mining-theme .progress-bar {
+            background: linear-gradient(90deg, #8e44ad, #9b59b6);
+        }
+
+        .mining-theme .key-hint {
+            border-color: #8e44ad;
+            color: #8e44ad;
+            background: rgba(142, 68, 173, 0.3);
+        }
+
+    
+        .woodcutting-theme .progress-bar {
+            background: linear-gradient(90deg, #d35400, #e67e22);
+        }
+
+        .woodcutting-theme .key-hint {
+            border-color: #d35400;
+            color: #d35400;
+            background: rgba(211, 84, 0, 0.3);
+        }
+    </style>
+</head>
+<body>
+    <div id="minigame-container">
+        <div class="minigame-header">
+            <div class="minigame-icon" id="game-icon">⛏️</div>
+            <div class="minigame-title" id="game-title">MINERÍA</div>
+        </div>
+
+        <div class="progress-container">
+            <div class="progress-bar" id="progress-bar"></div>
+            <div class="progress-text" id="progress-text">0%</div>
+        </div>
+
+        <div class="instructions" id="instructions">
+            Presiona <span class="key-hint">E</span> para picar la roca<br>
+            <span class="key-hint cancel-hint">X</span> para cancelar
+        </div>
+
+        <div class="combo-display" id="combo-display">
+            <div class="combo-text" id="combo-text">COMBO x0</div>
+        </div>
+
+        <div class="stats-container">
+            <div class="stat-item">
+                <div class="stat-label">Progreso</div>
+                <div class="stat-value" id="stat-progress">0/0</div>
+            </div>
+            <div class="stat-item">
+                <div class="stat-label">Tiempo</div>
+                <div class="stat-value" id="stat-time">0s</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let minigameData = {
+            type: null,
+            progress: 0,
+            maxProgress: 100,
+            current: 0,
+            target: 0,
+            combo: 0,
+            startTime: null
+        };
+
+        let timerInterval = null;
+
+  
+        window.addEventListener('message', function(event) {
+            const data = event.data;
+
+            if (data.type === 'showMinigame') {
+                showMinigame(data.game, data.difficulty || data.swings);
+            } else if (data.type === 'hideMinigame') {
+                hideMinigame();
+            } else if (data.type === 'updateProgress') {
+                updateProgress(data.current, data.target, data.combo);
+            }
+        });
+
+        function showMinigame(gameType, target) {
+            const container = document.getElementById('minigame-container');
+            const icon = document.getElementById('game-icon');
+            const title = document.getElementById('game-title');
+            const instructions = document.getElementById('instructions');
+
+            minigameData.type = gameType;
+            minigameData.current = 0;
+            minigameData.target = target;
+            minigameData.progress = 0;
+            minigameData.combo = 0;
+            minigameData.startTime = Date.now();
+
+            container.className = '';
+            
+            if (gameType === 'mining') {
+                icon.textContent = '⛏️';
+                title.textContent = 'MINERÍA';
+                instructions.innerHTML = 'Presiona <span class="key-hint">E</span> para picar la roca<br><span class="key-hint cancel-hint">X</span> para cancelar';
+                container.classList.add('mining-theme');
+            } else if (gameType === 'woodcutting') {
+                icon.textContent = '🪓';
+                title.textContent = 'TALA DE ÁRBOLES';
+                instructions.innerHTML = 'Presiona <span class="key-hint">E</span> en el momento justo<br><span class="key-hint cancel-hint">X</span> para cancelar';
+                container.classList.add('woodcutting-theme');
+            }
+
+            document.getElementById('stat-progress').textContent = `0/${target}`;
+            document.getElementById('stat-time').textContent = '0s';
+            
+            container.style.display = 'block';
+            
+           
+            startTimer();
+        }
+
+        function hideMinigame() {
+            document.getElementById('minigame-container').style.display = 'none';
+            stopTimer();
+        }
+
+        function updateProgress(current, target, combo) {
+            minigameData.current = current;
+            minigameData.progress = (current / target) * 100;
+            minigameData.combo = combo || 0;
+
+            const progressBar = document.getElementById('progress-bar');
+            const progressText = document.getElementById('progress-text');
+            const statProgress = document.getElementById('stat-progress');
+            const comboDisplay = document.getElementById('combo-display');
+            const comboText = document.getElementById('combo-text');
+
+            progressBar.style.width = minigameData.progress + '%';
+            progressText.textContent = Math.round(minigameData.progress) + '%';
+            statProgress.textContent = `${current}/${target}`;
+
+        
+            progressBar.classList.add('success-animation');
+            setTimeout(() => progressBar.classList.remove('success-animation'), 300);
+
+        
+            if (minigameData.combo > 0) {
+                comboDisplay.style.display = 'block';
+                comboText.textContent = `COMBO x${minigameData.combo}`;
+            } else {
+                comboDisplay.style.display = 'none';
+            }
+        }
+
+        function startTimer() {
+            timerInterval = setInterval(() => {
+                if (minigameData.startTime) {
+                    const elapsed = Math.floor((Date.now() - minigameData.startTime) / 1000);
+                    document.getElementById('stat-time').textContent = elapsed + 's';
+                }
+            }, 1000);
+        }
+
+        function stopTimer() {
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+        }
+
+        // Sincronizar con el cliente (actualización desde Lua)
+        document.addEventListener('keydown', function(e) {
+            if (minigameData.type && e.key.toLowerCase() === 'e') {
+                minigameData.current++;
+                updateProgress(minigameData.current, minigameData.target, minigameData.combo);
+            }
+        });
+    </script>
+</body>
+</html>

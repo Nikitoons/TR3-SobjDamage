@@ -1,0 +1,748 @@
+
+Config = {}
+
+-- Framework (esx/qbcore)
+Config.Framework = 'esx' -- Cambia a 'qbcore' si usas QBCore
+
+-- Items con durabilidad (nombre_item = durabilidad_maxima)
+Config.DurabilityItems = {
+    ['palanca'] = 100,
+    ['bate'] = 150,
+    ['martillo'] = 120,
+    ['pico'] = 80,
+    ['hacha'] = 100,
+    ['llave_inglesa'] = 130,
+    ['crowbar'] = 100,
+    ['baseball_bat'] = 150
+}
+
+-- Pérdida de durabilidad por uso
+Config.DurabilityLoss = {
+    ['attack'] = 5,      -- Por cada golpe/ataque
+    ['use'] = 3,         -- Por cada uso general
+    ['mining'] = 4,      -- Por minería
+    ['woodcutting'] = 3  -- Por cortar madera
+}
+
+
+Config.UseNotifications = true
+Config.NotifyLowDurability = 20 
+
+Config.MiningRewards = {
+    {item = 'piedra', label = 'Piedra', min = 1, max = 3, chance = 80},
+    {item = 'carbon', label = 'Carbón', min = 1, max = 2, chance = 50},
+    {item = 'hierro', label = 'Hierro', min = 1, max = 2, chance = 30},
+    {item = 'oro', label = 'Oro', min = 1, max = 1, chance = 10},
+    {item = 'diamante', label = 'Diamante', min = 1, max = 1, chance = 5}
+}
+
+Config.WoodcuttingRewards = {
+    {item = 'madera', label = 'Madera', min = 2, max = 4, chance = 100},
+    {item = 'madera_roble', label = 'Madera de Roble', min = 1, max = 2, chance = 30},
+    {item = 'resina', label = 'Resina', min = 1, max = 1, chance = 20}
+}
+
+
+local ESX = nil
+local QBCore = nil
+local ItemDurability = {} 
+
+
+if Config.Framework == 'esx' then
+    ESX = exports['es_extended']:getSharedObject()
+elseif Config.Framework == 'qbcore' then
+    QBCore = exports['qb-core']:GetCoreObject()
+end
+
+-- ========================
+-- FUNCIONES AUXILIARES
+-- ========================
+
+
+function GetMaxDurability(itemName)
+    return Config.DurabilityItems[itemName] or 0
+end
+
+
+function HasDurability(itemName)
+    return Config.DurabilityItems[itemName] ~= nil
+end
+
+
+function NotifyPlayer(source, message, type)
+    if not Config.UseNotifications then return end
+    
+    if Config.Framework == 'esx' then
+        TriggerClientEvent('esx:showNotification', source, message)
+    elseif Config.Framework == 'qbcore' then
+        TriggerClientEvent('QBCore:Notify', source, message, type or 'primary')
+    else
+        TriggerClientEvent('chat:addMessage', source, {
+            color = {255, 0, 0},
+            multiline = true,
+            args = {"Sistema", message}
+        })
+    end
+end
+
+
+function GiveItem(source, itemName, count)
+    if Config.Framework == 'esx' then
+        local xPlayer = ESX.GetPlayerFromId(source)
+        if xPlayer then
+            xPlayer.addInventoryItem(itemName, count)
+            return true
+        end
+    elseif Config.Framework == 'qbcore' then
+        local Player = QBCore.Functions.GetPlayer(source)
+        if Player then
+            Player.Functions.AddItem(itemName, count)
+            return true
+        end
+    end
+    return false
+end
+
+
+RegisterServerEvent('durability:initItem')
+AddEventHandler('durability:initItem', function(itemName, slot)
+    local source = source
+    
+    if not HasDurability(itemName) then return end
+    
+    local identifier = GetPlayerIdentifier(source, 0)
+    local uniqueId = identifier .. "_" .. itemName .. "_" .. slot
+    
+    if not ItemDurability[uniqueId] then
+        ItemDurability[uniqueId] = GetMaxDurability(itemName)
+    end
+    
+    TriggerClientEvent('durability:updateClient', source, itemName, ItemDurability[uniqueId], slot)
+end)
+
+
+RegisterServerEvent('durability:useItem')
+AddEventHandler('durability:useItem', function(itemName, useType, slot)
+    local source = source
+    
+    if not HasDurability(itemName) then return end
+    
+    local identifier = GetPlayerIdentifier(source, 0)
+    local uniqueId = identifier .. "_" .. itemName .. "_" .. slot
+    
+
+    if not ItemDurability[uniqueId] then
+        ItemDurability[uniqueId] = GetMaxDurability(itemName)
+    end
+    
+
+    local lossAmount = Config.DurabilityLoss[useType] or Config.DurabilityLoss['use']
+    ItemDurability[uniqueId] = math.max(0, ItemDurability[uniqueId] - lossAmount)
+    
+    local maxDurability = GetMaxDurability(itemName)
+    local percentage = (ItemDurability[uniqueId] / maxDurability) * 100
+    
+
+    if percentage > 0 and percentage <= Config.NotifyLowDurability then
+        NotifyPlayer(source, '⚠️ Tu ' .. itemName .. ' está casi roto! (' .. math.floor(percentage) .. '%)', 'error')
+    end
+    
+ 
+    if ItemDurability[uniqueId] <= 0 then
+        RemoveItem(source, itemName, 1, slot)
+        ItemDurability[uniqueId] = nil
+        NotifyPlayer(source, '💔 Tu ' .. itemName .. ' se ha roto!', 'error')
+        TriggerClientEvent('durability:itemBroken', source, itemName)
+        TriggerClientEvent('durability:minigameResult', source, false, 'Item roto')
+    else
+        -- Actualizar cliente
+        TriggerClientEvent('durability:updateClient', source, itemName, ItemDurability[uniqueId], slot)
+    end
+end)
+
+
+RegisterServerEvent('durability:miningComplete')
+AddEventHandler('durability:miningComplete', function(itemName, slot, success)
+    local source = source
+    
+    if not success then return end
+    
+    -- Reducir durabilidad
+    TriggerEvent('durability:useItem', itemName, 'mining', slot)
+    
+ 
+    local rewards = {}
+    for _, reward in ipairs(Config.MiningRewards) do
+        if math.random(100) <= reward.chance then
+            local amount = math.random(reward.min, reward.max)
+            if GiveItem(source, reward.item, amount) then
+                table.insert(rewards, {name = reward.label, amount = amount})
+            end
+        end
+    end
+    
+    if #rewards > 0 then
+        local rewardText = '⛏️ Has obtenido: '
+        for i, r in ipairs(rewards) do
+            rewardText = rewardText .. r.amount .. 'x ' .. r.name
+            if i < #rewards then rewardText = rewardText .. ', ' end
+        end
+        NotifyPlayer(source, rewardText, 'success')
+    end
+end)
+
+
+RegisterServerEvent('durability:woodcuttingComplete')
+AddEventHandler('durability:woodcuttingComplete', function(itemName, slot, success)
+    local source = source
+    
+    if not success then return end
+    
+    -- Reducir durabilidad
+    TriggerEvent('durability:useItem', itemName, 'woodcutting', slot)
+    
+
+    local rewards = {}
+    for _, reward in ipairs(Config.WoodcuttingRewards) do
+        if math.random(100) <= reward.chance then
+            local amount = math.random(reward.min, reward.max)
+            if GiveItem(source, reward.item, amount) then
+                table.insert(rewards, {name = reward.label, amount = amount})
+            end
+        end
+    end
+    
+    if #rewards > 0 then
+        local rewardText = '🪓 Has obtenido: '
+        for i, r in ipairs(rewards) do
+            rewardText = rewardText .. r.amount .. 'x ' .. r.name
+            if i < #rewards then rewardText = rewardText .. ', ' end
+        end
+        NotifyPlayer(source, rewardText, 'success')
+    end
+end)
+
+
+RegisterServerEvent('durability:repairItem')
+AddEventHandler('durability:repairItem', function(itemName, slot, repairAmount)
+    local source = source
+    
+    if not HasDurability(itemName) then return end
+    
+    local identifier = GetPlayerIdentifier(source, 0)
+    local uniqueId = identifier .. "_" .. itemName .. "_" .. slot
+    
+    if ItemDurability[uniqueId] then
+        local maxDurability = GetMaxDurability(itemName)
+        repairAmount = repairAmount or maxDurability
+        ItemDurability[uniqueId] = math.min(maxDurability, ItemDurability[uniqueId] + repairAmount)
+        
+        NotifyPlayer(source, '🔧 ' .. itemName .. ' reparado! (' .. ItemDurability[uniqueId] .. '/' .. maxDurability .. ')', 'success')
+        TriggerClientEvent('durability:updateClient', source, itemName, ItemDurability[uniqueId], slot)
+    end
+end)
+
+
+RegisterServerEvent('durability:getDurability')
+AddEventHandler('durability:getDurability', function(itemName, slot)
+    local source = source
+    local identifier = GetPlayerIdentifier(source, 0)
+    local uniqueId = identifier .. "_" .. itemName .. "_" .. slot
+    
+    local durability = ItemDurability[uniqueId] or GetMaxDurability(itemName)
+    TriggerClientEvent('durability:receiveData', source, itemName, durability, slot)
+end)
+
+-- ========================
+-- FUNCIONES DE INVENTARIO
+-- ========================
+
+function RemoveItem(source, itemName, count, slot)
+    if Config.Framework == 'esx' then
+        local xPlayer = ESX.GetPlayerFromId(source)
+        if xPlayer then
+            xPlayer.removeInventoryItem(itemName, count)
+        end
+    elseif Config.Framework == 'qbcore' then
+        local Player = QBCore.Functions.GetPlayer(source)
+        if Player then
+            Player.Functions.RemoveItem(itemName, count, slot)
+        end
+    end
+end
+
+function GetItem(source, itemName)
+    if Config.Framework == 'esx' then
+        local xPlayer = ESX.GetPlayerFromId(source)
+        if xPlayer then
+            return xPlayer.getInventoryItem(itemName)
+        end
+    elseif Config.Framework == 'qbcore' then
+        local Player = QBCore.Functions.GetPlayer(source)
+        if Player then
+            return Player.Functions.GetItemByName(itemName)
+        end
+    end
+    return nil
+end
+
+
+RegisterCommand('durability', function(source, args)
+    if args[1] == 'check' and args[2] then
+        TriggerEvent('durability:getDurability', args[2], 1)
+    elseif args[1] == 'repair' and args[2] then
+        TriggerEvent('durability:repairItem', args[2], 1, nil)
+    else
+        NotifyPlayer(source, 'Uso: /durability check [item] | /durability repair [item]', 'info')
+    end
+end)
+
+
+
+exports('HasItem', function(itemName)
+    if Config.Framework == 'esx' then
+        local item = ESX.SearchInventory(itemName, 1)
+        return item and item[1] and item[1].count > 0
+    elseif Config.Framework == 'qbcore' then
+        return QBCore.Functions.HasItem(itemName)
+    end
+    return false
+end)
+
+exports('GetItemDurability', function(itemName, slot)
+    return CurrentDurability[itemName .. "_" .. slot] or 100
+end)
+
+
+RegisterNetEvent('durability:updateClient')
+AddEventHandler('durability:updateClient', function(itemName, durability, slot)
+    CurrentDurability[itemName .. "_" .. slot] = durability
+end)
+
+RegisterNetEvent('durability:itemBroken')
+AddEventHandler('durability:itemBroken', function(itemName)
+    ShowNotification('~r~💔 Tu ' .. itemName .. ' se ha roto!')
+end)
+
+RegisterNetEvent('durability:minigameResult')
+AddEventHandler('durability:minigameResult', function(success, message)
+    if not success then
+        ShowNotification('~r~' .. message)
+    end
+end)
+
+print('^2[Sistema de Durabilidad]^7 Cliente cargado correctamente!')========================
+
+exports('GetItemDurability', function(source, itemName, slot)
+    local identifier = GetPlayerIdentifier(source, 0)
+    local uniqueId = identifier .. "_" .. itemName .. "_" .. slot
+    return ItemDurability[uniqueId] or GetMaxDurability(itemName)
+end)
+
+exports('SetItemDurability', function(source, itemName, slot, amount)
+    local identifier = GetPlayerIdentifier(source, 0)
+    local uniqueId = identifier .. "_" .. itemName .. "_" .. slot
+    ItemDurability[uniqueId] = amount
+    TriggerClientEvent('durability:updateClient', source, itemName, amount, slot)
+end)
+
+exports('ReduceDurability', function(source, itemName, slot, amount)
+    local identifier = GetPlayerIdentifier(source, 0)
+    local uniqueId = identifier .. "_" .. itemName .. "_" .. slot
+    
+    if ItemDurability[uniqueId] then
+        ItemDurability[uniqueId] = math.max(0, ItemDurability[uniqueId] - amount)
+        TriggerClientEvent('durability:updateClient', source, itemName, ItemDurability[uniqueId], slot)
+        return ItemDurability[uniqueId]
+    end
+    return 0
+end)
+
+print('^2[Sistema de Durabilidad]^7 Cargado correctamente!')
+print('^2[Sistema de Durabilidad]^7 Framework: ' .. Config.Framework)
+
+
+-- ========================
+-- ARCHIVO: client.lua
+-- ========================
+
+
+local ESX = nil
+local QBCore = nil
+local CurrentDurability = {}
+local InMinigame = false
+local MiningZones = {}
+local WoodcuttingZones = {}
+
+
+if Config.Framework == 'esx' then
+    ESX = exports['es_extended']:getSharedObject()
+elseif Config.Framework == 'qbcore' then
+    QBCore = exports['qb-core']:GetCoreObject()
+end
+
+
+
+Config.MiningZones = {
+    {coords = vector3(2946.47, 2749.83, 43.31), radius = 50.0, blip = true, name = "Mina"},
+    {coords = vector3(-594.27, 2089.01, 131.41), radius = 30.0, blip = true, name = "Mina del Norte"},
+}
+
+
+Config.WoodcuttingZones = {
+    {coords = vector3(-559.96, 5253.73, 70.47), radius = 100.0, blip = true, name = "Bosque"},
+    {coords = vector3(2562.19, 4679.97, 34.08), radius = 80.0, blip = true, name = "Bosque Grapeseed"},
+}
+
+
+Config.MiningProps = {
+    'prop_rock_1_a', 'prop_rock_1_b', 'prop_rock_1_c', 'prop_rock_1_d',
+    'prop_rock_2_a', 'prop_rock_2_c', 'prop_rock_3_a'
+}
+
+-- ========================
+-- MINIJUEGO DE MINERÍA
+-- ========================
+
+local MiningMinigame = {
+    active = false,
+    progress = 0,
+    maxProgress = 100,
+    difficulty = 3, 
+    clicks = 0,
+    targetTime = 0,
+    successZoneStart = 40,
+    successZoneEnd = 60
+}
+
+function StartMiningMinigame(rockEntity)
+    if InMinigame then return end
+    
+    InMinigame = true
+    MiningMinigame.active = true
+    MiningMinigame.progress = 0
+    MiningMinigame.clicks = 0
+    
+    -- Animación
+    local ped = PlayerPedId()
+    RequestAnimDict("melee@large_wpn@streamed_core")
+    while not HasAnimDictLoaded("melee@large_wpn@streamed_core") do Wait(0) end
+    
+  
+    SendNUIMessage({
+        type = "showMinigame",
+        game = "mining",
+        difficulty = MiningMinigame.difficulty
+    })
+    
+ 
+    CreateThread(function()
+        local success = false
+        local startTime = GetGameTimer()
+        
+        while MiningMinigame.active and GetGameTimer() - startTime < 30000 do -- 30 segundos máximo
+            Wait(0)
+            
+         
+            DrawMiningUI()
+            
+            
+            if not IsEntityPlayingAnim(ped, "melee@large_wpn@streamed_core", "ground_attack_on_spot", 3) then
+                TaskPlayAnim(ped, "melee@large_wpn@streamed_core", "ground_attack_on_spot", 8.0, -8.0, -1, 1, 0, false, false, false)
+            end
+            
+         
+            if IsControlJustPressed(0, 38) then -- E
+                MiningMinigame.clicks = MiningMinigame.clicks + 1
+                MiningMinigame.progress = (MiningMinigame.clicks / MiningMinigame.difficulty) * 100
+                
+                PlaySoundFrontend(-1, "PICK_UP", "HUD_FRONTEND_DEFAULT_SOUNDSET", false)
+                
+                if MiningMinigame.clicks >= MiningMinigame.difficulty then
+                    success = true
+                    break
+                end
+            end
+            
+          
+            if IsControlJustPressed(0, 73) then -- X
+                break
+            end
+        end
+        
+  
+        MiningMinigame.active = false
+        InMinigame = false
+        ClearPedTasks(ped)
+        
+        SendNUIMessage({type = "hideMinigame"})
+        
+
+        if success and DoesEntityExist(rockEntity) then
+            SetEntityAsMissionEntity(rockEntity, true, true)
+            DeleteEntity(rockEntity)
+        end
+        
+    
+        TriggerServerEvent('durability:miningComplete', 'pico', 1, success)
+    end)
+end
+
+function DrawMiningUI()
+    local progress = MiningMinigame.progress
+    local text = string.format("⛏️ MINERÍA ~n~Presiona ~g~[E]~w~ para picar (%d/%d)~n~[~r~X~w~] Cancelar", 
+        MiningMinigame.clicks, MiningMinigame.difficulty)
+    
+    SetTextFont(4)
+    SetTextProportional(1)
+    SetTextScale(0.0, 0.4)
+    SetTextColour(255, 255, 255, 255)
+    SetTextDropshadow(0, 0, 0, 0, 255)
+    SetTextEdge(2, 0, 0, 0, 150)
+    SetTextDropShadow()
+    SetTextOutline()
+    SetTextEntry("STRING")
+    AddTextComponentString(text)
+    DrawText(0.5, 0.85)
+    
+   
+    DrawRect(0.5, 0.92, 0.3, 0.03, 0, 0, 0, 150)
+    DrawRect(0.5, 0.92, 0.3 * (progress / 100), 0.03, 46, 204, 113, 255)
+end
+
+-- ========================
+-- MINIJUEGO DE TALA
+-- ========================
+
+local WoodcuttingMinigame = {
+    active = false,
+    progress = 0,
+    maxProgress = 100,
+    swings = 0,
+    targetSwings = 5,
+    lastSwingTime = 0,
+    combo = 0
+}
+
+function StartWoodcuttingMinigame(treeCoords)
+    if InMinigame then return end
+    
+    InMinigame = true
+    WoodcuttingMinigame.active = true
+    WoodcuttingMinigame.progress = 0
+    WoodcuttingMinigame.swings = 0
+    WoodcuttingMinigame.combo = 0
+    
+    local ped = PlayerPedId()
+    RequestAnimDict("melee@hatchet@streamed_core")
+    while not HasAnimDictLoaded("melee@hatchet@streamed_core") do Wait(0) end
+    
+    SendNUIMessage({
+        type = "showMinigame",
+        game = "woodcutting",
+        swings = WoodcuttingMinigame.targetSwings
+    })
+    
+    CreateThread(function()
+        local success = false
+        local startTime = GetGameTimer()
+        
+        while WoodcuttingMinigame.active and GetGameTimer() - startTime < 40000 do
+            Wait(0)
+            
+            DrawWoodcuttingUI()
+            
+            if not IsEntityPlayingAnim(ped, "melee@hatchet@streamed_core", "plyr_rear_takedown_b", 3) then
+                TaskPlayAnim(ped, "melee@hatchet@streamed_core", "plyr_rear_takedown_b", 8.0, -8.0, -1, 1, 0, false, false, false)
+            end
+            
+   
+            if IsControlJustPressed(0, 38) then -- E
+                local currentTime = GetGameTimer()
+                local timeSinceLastSwing = currentTime - WoodcuttingMinigame.lastSwingTime
+                
+               
+                if timeSinceLastSwing > 800 and timeSinceLastSwing < 1200 then
+                    WoodcuttingMinigame.combo = WoodcuttingMinigame.combo + 1
+                else
+                    WoodcuttingMinigame.combo = 0
+                end
+                
+                WoodcuttingMinigame.swings = WoodcuttingMinigame.swings + 1
+                WoodcuttingMinigame.progress = (WoodcuttingMinigame.swings / WoodcuttingMinigame.targetSwings) * 100
+                WoodcuttingMinigame.lastSwingTime = currentTime
+                
+                PlaySoundFrontend(-1, "PICK_UP", "HUD_FRONTEND_DEFAULT_SOUNDSET", false)
+                
+                if WoodcuttingMinigame.swings >= WoodcuttingMinigame.targetSwings then
+                    success = true
+                    break
+                end
+            end
+            
+            if IsControlJustPressed(0, 73) then -- X
+                break
+            end
+        end
+        
+        WoodcuttingMinigame.active = false
+        InMinigame = false
+        ClearPedTasks(ped)
+        
+        SendNUIMessage({type = "hideMinigame"})
+        
+        TriggerServerEvent('durability:woodcuttingComplete', 'hacha', 1, success)
+    end)
+end
+
+function DrawWoodcuttingUI()
+    local progress = WoodcuttingMinigame.progress
+    local combo = WoodcuttingMinigame.combo
+    local comboText = combo > 0 and string.format(" ~y~COMBO x%d", combo) or ""
+    local text = string.format("🪓 TALA DE ÁRBOLES ~n~Presiona ~g~[E]~w~ en el momento justo (%d/%d)%s~n~[~r~X~w~] Cancelar", 
+        WoodcuttingMinigame.swings, WoodcuttingMinigame.targetSwings, comboText)
+    
+    SetTextFont(4)
+    SetTextProportional(1)
+    SetTextScale(0.0, 0.4)
+    SetTextColour(255, 255, 255, 255)
+    SetTextDropshadow(0, 0, 0, 0, 255)
+    SetTextEdge(2, 0, 0, 0, 150)
+    SetTextDropShadow()
+    SetTextOutline()
+    SetTextEntry("STRING")
+    AddTextComponentString(text)
+    DrawText(0.5, 0.85)
+    
+    DrawRect(0.5, 0.92, 0.3, 0.03, 0, 0, 0, 150)
+    DrawRect(0.5, 0.92, 0.3 * (progress / 100), 0.03, 52, 152, 219, 255)
+end
+
+==
+
+CreateThread(function()
+    
+    for _, zone in ipairs(Config.MiningZones) do
+        if zone.blip then
+            local blip = AddBlipForCoord(zone.coords.x, zone.coords.y, zone.coords.z)
+            SetBlipSprite(blip, 78)
+            SetBlipDisplay(blip, 4)
+            SetBlipScale(blip, 0.8)
+            SetBlipColour(blip, 46)
+            SetBlipAsShortRange(blip, true)
+            BeginTextCommandSetBlipName("STRING")
+            AddTextComponentString(zone.name)
+            EndTextCommandSetBlipName(blip)
+        end
+    end
+    
+    for _, zone in ipairs(Config.WoodcuttingZones) do
+        if zone.blip then
+            local blip = AddBlipForCoord(zone.coords.x, zone.coords.y, zone.coords.z)
+            SetBlipSprite(blip, 237)
+            SetBlipDisplay(blip, 4)
+            SetBlipScale(blip, 0.8)
+            SetBlipColour(blip, 25)
+            SetBlipAsShortRange(blip, true)
+            BeginTextCommandSetBlipName("STRING")
+            AddTextComponentString(zone.name)
+            EndTextCommandSetBlipName(blip)
+        end
+    end
+end)
+
+-- Loop principal de detección
+CreateThread(function()
+    while true do
+        local sleep = 1000
+        local ped = PlayerPedId()
+        local coords = GetEntityCoords(ped)
+        
+      
+        for _, zone in ipairs(Config.MiningZones) do
+            local distance = #(coords - zone.coords)
+            
+            if distance < zone.radius then
+                sleep = 0
+                
+                
+                local closestRock, closestDist = nil, 3.0
+                for _, propModel in ipairs(Config.MiningProps) do
+                    local rock = GetClosestObjectOfType(coords.x, coords.y, coords.z, 3.0, GetHashKey(propModel), false, false, false)
+                    if DoesEntityExist(rock) then
+                        local rockDist = #(coords - GetEntityCoords(rock))
+                        if rockDist < closestDist then
+                            closestRock = rock
+                            closestDist = rockDist
+                        end
+                    end
+                end
+                
+                if closestRock and not InMinigame then
+                    DrawText3D(GetEntityCoords(closestRock), "[~g~E~w~] Minar")
+                    
+                    if IsControlJustPressed(0, 38) then 
+                      
+                        local hasPico = exports['durability']:HasItem('pico')
+                        if hasPico then
+                            StartMiningMinigame(closestRock)
+                        else
+                            ShowNotification('~r~Necesitas un pico para minar!')
+                        end
+                    end
+                end
+            end
+        end
+        
+
+        for _, zone in ipairs(Config.WoodcuttingZones) do
+            local distance = #(coords - zone.coords)
+            
+            if distance < zone.radius then
+                sleep = 0
+                
+                
+                local rayHandle = StartShapeTestRay(coords.x, coords.y, coords.z, coords.x, coords.y, coords.z - 10.0, 1, ped, 0)
+                local _, hit, _, _, entityHit = GetShapeTestResult(rayHandle)
+                
+                if not InMinigame then
+                    DrawText3D(coords, "[~g~E~w~] Talar árbol")
+                    
+                    if IsControlJustPressed(0, 38) then -- E
+                        local hasAxe = exports['durability']:HasItem('hacha')
+                        if hasAxe then
+                            StartWoodcuttingMinigame(coords)
+                        else
+                            ShowNotification('~r~Necesitas un hacha para talar!')
+                        end
+                    end
+                end
+            end
+        end
+        
+        Wait(sleep)
+    end
+end)
+
+
+function DrawText3D(coords, text)
+    local onScreen, x, y = World3dToScreen2d(coords.x, coords.y, coords.z)
+    
+    if onScreen then
+        SetTextScale(0.35, 0.35)
+        SetTextFont(4)
+        SetTextProportional(1)
+        SetTextColour(255, 255, 255, 215)
+        SetTextEntry("STRING")
+        SetTextCentre(1)
+        AddTextComponentString(text)
+        DrawText(x, y)
+    end
+end
+
+function ShowNotification(msg)
+    SetNotificationTextEntry('STRING')
+    AddTextComponentString(msg)
+    DrawNotification(false, false)
+end
+
